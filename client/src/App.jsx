@@ -1,30 +1,25 @@
-import {useState, useEffect} from 'react'
+import { useState } from 'react'
+import LoginPage from './LoginPage.jsx'
+import Dashboard from './Dashboard.jsx'
 
-// Base URL for your Express API. Set VITE_API_URL in client/.env to change it.
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000'
+//We need real login, dashboard and other stuff that need API
+//Admin part is also needed rn
 
+// We need to set the API in env
+// use  in LoginPage.jsx when sending sign-in or register request
+export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000'
 
 function App() {
-  const [apiStatus, setAPIStatus] = useState()
+  // temp so we can login
+  const [signedIn, setSignedIn] = useState(false)
 
-  useEffect(() => {
-    fetch(`${API_URL}/up`)
-    .then(res => res.json())
-    .then(result => {
-      console.log(result.status)
-      setAPIStatus(result)
-    })
-    .catch(() => setAPIStatus({status: 'down'}))
-  }, [])
+  //fetch
+  const [data] = useState({})
 
-  
-  return (
-    <div>
-    <h1>To get started, begin editing src/App.jsx</h1>
-    {apiStatus ? <h2>Testing app end point: <div style={{color: apiStatus.status === 'up' ? 'green':'red'}}>{apiStatus.status}</div></h2>:null }
-    </div>
-  )
-   
+  //When signed in its Dashboard and passes the account data as different props
+  return signedIn
+    ? <Dashboard {...data} onSignOut={() => setSignedIn(false)} />
+    : <LoginPage onSignIn={() => setSignedIn(true)} />
 }
 
-export default App;
+export default App
