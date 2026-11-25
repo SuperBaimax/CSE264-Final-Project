@@ -2,6 +2,8 @@ import 'dotenv/config'
 import express from 'express'
 import cors from 'cors'
 import authRouter from './routes/auth.js'
+import dashboardRouter from './routes/dashboard.js'
+import adminRouter from './routes/admin.js'
 
 const app = express()
 app.set('port', process.env.PORT || 3000)
@@ -22,6 +24,8 @@ app.get('/up', (req, res) => {
 })
 
 app.use('/api/auth', authRouter)
+app.use('/api/dashboard', dashboardRouter)
+app.use('/api/admin', adminRouter)
 
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error)
