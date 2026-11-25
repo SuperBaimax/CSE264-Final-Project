@@ -1,16 +1,24 @@
 import { useState } from "react"
 import Button from "./components/Button.jsx"
+import { apiRequest } from "./api.js"
 
 const TABS = ["Overview", "Servers", "Plans", "Announcements"]
 
 /**
- *   user:          { name, plan, expiresAt, dataUsedGb, dataLimitGb }   plan can be null
+ *   user:          { name, role, plan, expiresAt, dataUsedGb, dataLimitGb }   plan can be null
  *   servers:       [{ id, name, region, status }]
  *   plans:         [{ id, name, dataGb, durationDays, devices }]
  *   announcements: [{ id, title, body, date }]
  */
 export default function Dashboard({ user = null, servers = [], plans = [], announcements = [], onSignOut }) {
   const [tab, setTab] = useState("Overview")
+  const [savedServers, setSavedServers] = useState([])
+  const serversById = new Map([...servers, ...savedServers].map(server => [server.id, server]))
+  const serverList = [...serversById.values()]
+
+  function keepSavedServer(server) {
+    setSavedServers(previous => [...previous.filter(item => item.id !== server.id), server])
+  }
 
   return (
     <div className="dashboard">
@@ -34,7 +42,9 @@ export default function Dashboard({ user = null, servers = [], plans = [], annou
 
       <main className="panel">
         {tab === "Overview" && <Overview user={user} onSeePlans={() => setTab("Plans")} />}
-        {tab === "Servers" && <Servers servers={servers} />}
+        {tab === "Servers" && (
+          <Servers servers={serverList} canManage={user?.role === "admin"} onServerSaved={keepSavedServer} />
+        )}
         {tab === "Plans" && <Plans plans={plans} currentPlan={user?.plan} />}
         {tab === "Announcements" && <Announcements announcements={announcements} />}
       </main>
@@ -100,59 +110,149 @@ function Overview({ user, onSeePlans }) {
   )
 }
 
-function Servers({ servers }) {
+function Servers({ servers, canManage, onServerSaved }) {
   const [search, setSearch] = useState("")
-  const [region, setRegion] = useState("All")
+  const [region, setRegion] = useState("")
+  const [editing, setEditing] = useState(null)
+  const [notice, setNotice] = useState("")
 
-  if (servers.length === 0) {
-    return (
-      <>
-        <h1>Servers</h1>
-        <Empty title="No servers to show yet">
-          <p>Servers appear here once they're added.</p>
-        </Empty>
-      </>
-    )
+  const regions = [...new Set(servers.map(server => server.region))].sort()
+  const shown = servers.filter(server =>
+    (!region || server.region === region) && server.name.toLowerCase().includes(search.toLowerCase())
+  )
+
+  function openEditor(server) {
+    setNotice("")
+    setEditing(server)
   }
 
-  const regions = ["All", ...new Set(servers.map((s) => s.region))]
-  const shown = servers.filter(
-    (s) =>
-      (region === "All" || s.region === region) &&
-      s.name.toLowerCase().includes(search.toLowerCase())
-  )
+  function finishEditing(server) {
+    onServerSaved(server)
+    setEditing(null)
+    setSearch("")
+    setRegion("")
+    setNotice(server.name + " saved.")
+  }
 
   return (
     <>
       <h1>Servers</h1>
-      <div className="filters">
-        <input
-          placeholder="Search servers"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          aria-label="Search servers"
-        />
-        <select value={region} onChange={(e) => setRegion(e.target.value)} aria-label="Region">
-          {regions.map((r) => <option key={r}>{r}</option>)}
-        </select>
-      </div>
+      {canManage && (
+        <div>
+          {editing ? (
+            <ServerEditor
+              key={editing.id ?? "new"}
+              server={editing}
+              onSaved={finishEditing}
+              onCancel={() => setEditing(null)}
+            />
+          ) : (
+            <div className="filters">
+              <Button variant="primary" onClick={() => openEditor({})}>Add server</Button>
+            </div>
+          )}
+          {notice && <p role="status">{notice}</p>}
+        </div>
+      )}
 
-      {shown.length === 0 ? (
+      {servers.length > 0 && (
+        <div className="filters">
+          <input
+            placeholder="Search servers"
+            value={search}
+            onChange={event => setSearch(event.target.value)}
+            aria-label="Search servers"
+          />
+          <select value={region} onChange={event => setRegion(event.target.value)} aria-label="Region">
+            <option value="">All regions</option>
+            {regions.map(name => <option key={name}>{name}</option>)}
+          </select>
+        </div>
+      )}
+
+      {servers.length === 0 && (
+        <Empty title="No servers to show yet">
+          <p>Servers appear here once they're added.</p>
+        </Empty>
+      )}
+      {servers.length > 0 && shown.length === 0 && (
         <p className="note">No servers match. Try another search or region.</p>
-      ) : (
+      )}
+      {shown.length > 0 && (
         <ul className="list">
-          {shown.map((s) => (
-            <li key={s.id}>
+          {shown.map(server => (
+            <li key={server.id}>
               <div>
-                <strong>{s.name}</strong>
-                <span className="note">{s.region}</span>
+                <strong>{server.name}</strong>
+                <span className="note">{server.region}</span>
               </div>
-              <span className={`status ${s.status}`}>{s.status}</span>
+              <span className={"status " + server.status}>{server.status}</span>
+              {canManage && (
+                <Button
+                  size="sm"
+                  aria-label={"Edit " + server.name}
+                  disabled={editing !== null}
+                  onClick={() => openEditor(server)}
+                >
+                  Edit
+                </Button>
+              )}
             </li>
           ))}
         </ul>
       )}
     </>
+  )
+}
+
+function ServerEditor({ server, onSaved, onCancel }) {
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState("")
+
+  async function save(event) {
+    event.preventDefault()
+    if (saving) return
+
+    const fields = Object.fromEntries(new FormData(event.currentTarget))
+    setSaving(true)
+    setError("")
+    try {
+      const path = server.id ? "/api/admin/servers/" + server.id : "/api/admin/servers"
+      const response = await apiRequest(path, {
+        method: server.id ? "PATCH" : "POST",
+        body: fields
+      })
+      onSaved(response.server)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <form className="stat" onSubmit={save} aria-busy={saving}>
+      <strong>{server.id ? "Edit server" : "Add server"}</strong>
+      {error && <p role="alert">{error}</p>}
+
+      <label htmlFor="server-name">Name</label>
+      <input id="server-name" name="name" defaultValue={server.name} maxLength={120} required disabled={saving} />
+
+      <label htmlFor="server-region">Region</label>
+      <input id="server-region" name="region" defaultValue={server.region} maxLength={40} required disabled={saving} />
+
+      <label htmlFor="server-status">Status</label>
+      <select id="server-status" name="status" defaultValue={server.status ?? "offline"} disabled={saving}>
+        <option value="offline">Offline</option>
+        <option value="online">Online</option>
+        <option value="maintenance">Maintenance</option>
+      </select>
+
+      <div className="filters">
+        <Button type="submit" variant="primary" disabled={saving}>{saving ? "Saving…" : "Save server"}</Button>
+        <Button variant="ghost" onClick={onCancel} disabled={saving}>Cancel</Button>
+      </div>
+    </form>
   )
 }
 
