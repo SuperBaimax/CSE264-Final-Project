@@ -1,97 +1,113 @@
 import { useState } from "react";
 import Button from "./components/Button.jsx";
+import { apiRequest } from "./api.js";
 
 export default function LoginPage({ onSignIn = () => {} }) {
   const [mode, setMode] = useState("signin");
-  const [plan, setPlan] = useState("basic");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [registeredEmail, setRegisteredEmail] = useState("");
+  const [showRegistrationNotice, setShowRegistrationNotice] = useState(false);
+  const isRegistering = mode === "register";
 
-  // temp: send the sign-in details to the server
-  const handleSignIn = (e) => {
-    e.preventDefault();
-    const { email, password } = Object.fromEntries(new FormData(e.target));
-    console.log("sign in", { email, password });
-    onSignIn(); // temp: opens the dashboard without checking the password
-  };
+  function changeMode(nextMode) {
+    if (nextMode === mode) return;
+    setMode(nextMode);
+    setError("");
+    setShowRegistrationNotice(false);
+  }
 
-  // temp: send the new account details to the server
-  const handleRegister = (e) => {
-    e.preventDefault();
-    const { name, email, password } = Object.fromEntries(new FormData(e.target));
-    console.log("register", { name, email, password, plan });
-    onSignIn(); // testing: opens the dashboard without creating an account
-  };
+  async function handleSubmit(event) {
+    event.preventDefault();
+    if (isSubmitting) return;
+
+    const { name, email, password } = Object.fromEntries(new FormData(event.currentTarget));
+    setIsSubmitting(true);
+    setError("");
+    setShowRegistrationNotice(false);
+
+    try {
+      const { user } = await apiRequest(isRegistering ? "/api/auth/register" : "/api/auth/login", {
+        method: "POST",
+        body: isRegistering ? { name, email, password } : { email, password },
+      });
+
+      if (isRegistering) {
+        setRegisteredEmail(user.email);
+        setShowRegistrationNotice(true);
+        setMode("signin");
+      } else {
+        onSignIn(user);
+      }
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
 
   return (
     <main className="page">
       <div className="card">
         <div className="tabs">
           <Button
-            variant={mode === "signin" ? "primary" : "ghost"}
+            variant={isRegistering ? "ghost" : "primary"}
             block
-            onClick={() => setMode("signin")}
+            aria-pressed={!isRegistering}
+            disabled={isSubmitting}
+            onClick={() => changeMode("signin")}
           >
             Sign in
           </Button>
           <Button
-            variant={mode === "register" ? "primary" : "ghost"}
+            variant={isRegistering ? "primary" : "ghost"}
             block
-            onClick={() => setMode("register")}
+            aria-pressed={isRegistering}
+            disabled={isSubmitting}
+            onClick={() => changeMode("register")}
           >
             Create account
           </Button>
         </div>
 
-        {mode === "signin" ? (
-          <form key="signin" onSubmit={handleSignIn}>
-            <h1>Welcome back</h1>
+        <form key={mode} onSubmit={handleSubmit} aria-busy={isSubmitting}>
+          <h1>{isRegistering ? "Create your account" : "Welcome back"}</h1>
+          {showRegistrationNotice && <p role="status">Account created. Sign in to continue.</p>}
+          {error && <p role="alert">{error}</p>}
 
-            <label htmlFor="email">Email</label>
-            <input id="email" name="email" type="email" autoComplete="email" required placeholder="name@example.com" />
+          {isRegistering && (
+            <>
+              <label htmlFor="name">Name</label>
+              <input id="name" name="name" autoComplete="name" maxLength={120} required />
+            </>
+          )}
 
-            <label htmlFor="password">Password</label>
-            <input id="password" name="password" type="password" autoComplete="current-password" required />
+          <label htmlFor="email">Email</label>
+          <input
+            id="email"
+            name="email"
+            type="email"
+            autoComplete="email"
+            defaultValue={isRegistering ? "" : registeredEmail}
+            maxLength={254}
+            required
+            placeholder="name@example.com"
+          />
 
-            <Button type="submit" variant="primary" size="lg" block>
-              Sign in
-            </Button>
-          </form>
-        ) : (
-          <form key="register" onSubmit={handleRegister}>
-            <h1>Create your account</h1>
+          <label htmlFor="password">Password</label>
+          <input
+            id="password"
+            name="password"
+            type="password"
+            autoComplete={isRegistering ? "new-password" : "current-password"}
+            minLength={isRegistering ? 8 : undefined}
+            required
+          />
 
-            <label htmlFor="name">Name</label>
-            <input id="name" name="name" autoComplete="name" required />
-
-            <label htmlFor="reg-email">Email</label>
-            <input id="reg-email" name="email" type="email" autoComplete="email" required placeholder="name@example.com" />
-
-            <label htmlFor="reg-password">Password</label>
-            <input id="reg-password" name="password" type="password" autoComplete="new-password" required minLength={8} placeholder="At least 8 characters" />
-
-            <p className="label">Plan</p>
-            <div className="plans">
-              <Button
-                variant={plan === "basic" ? "secondary" : "ghost"}
-                className={plan === "basic" ? "selected" : ""}
-                aria-pressed={plan === "basic"}
-                onClick={() => setPlan("basic")}
-              >
-                Basic
-              </Button>
-              <Button
-                variant={plan === "premium" ? "premium" : "ghost"}
-                aria-pressed={plan === "premium"}
-                onClick={() => setPlan("premium")}
-              >
-                Premium
-              </Button>
-            </div>
-
-            <Button type="submit" variant={plan === "premium" ? "premium" : "primary"} size="lg" block>
-              Create {plan === "premium" ? "Premium" : "Basic"} account
-            </Button>
-          </form>
-        )}
+          <Button type="submit" variant="primary" size="lg" block disabled={isSubmitting}>
+            {isSubmitting ? "Please wait..." : isRegistering ? "Create account" : "Sign in"}
+          </Button>
+        </form>
       </div>
     </main>
   );
