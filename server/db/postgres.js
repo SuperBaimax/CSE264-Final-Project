@@ -1,37 +1,26 @@
+import 'dotenv/config'
 import pg from 'pg'
-const { Client } = pg
- 
-const client = new Client({
+
+// Keep the pool small so the class database account has room for other tools.
+const pool = new pg.Pool({
   host: process.env.POSTGRES_HOST,
-  port: Number(process.env.POSTGRES_PORT),
+  port: process.env.POSTGRES_PORT ? Number(process.env.POSTGRES_PORT) : 5432,
   database: process.env.POSTGRES_DBNAME,
   user: process.env.POSTGRES_USERNAME,
   password: process.env.POSTGRES_PASSWORD,
   ssl: {
     rejectUnauthorized: false
-  }
+  },
+  max: 3,
+  connectionTimeoutMillis: 10000
 })
 
-client.connect()
-  .then(() => console.log('Connected to Postgres'))
-  .catch(err => console.error('Could not connect to Postgres. Check your .env settings.', err.message))
+pool.on('error', (error) => {
+  console.error('Idle PostgreSQL connection failed:', error.message)
+})
 
-export const query = async (text, values) => {
-    try{
-        const now = new Date()
-        console.log("query to be executed:", text)
-        const res = await client.query(text, values)
-        const now2 = new Date()
-        console.log(`it took ${now2-now}ms to run`)
-        return res
-    } catch (err) {
-        console.error("Problem executing query")
-        console.error(err)
-        throw err
-    }
+export function query(text, values) {
+  return pool.query(text, values)
 }
 
-/* 
-HOW TO USE
-    query(qs).then(data) => {res.json(data.rows)}
-*/
+export { pool }
