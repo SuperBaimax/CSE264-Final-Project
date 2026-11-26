@@ -1,52 +1,111 @@
-# CSE 264 Final Project: Full Stack (Fall 2026)
+# Personal Hub and Network Service Dashboard
 
-This repo is the Express + React starter for your final project. The `server/` folder holds an Express API connected to Postgres, and the `client/` folder holds a React app built with Vite. You can use this template, the Next.js template, or start fresh.
+CSE 264 Final Project · Fall 2026
 
-**Replace the "Your Project" section below with your own project's README.** The rest of this file is the assignment and setup guide; you can delete it once your README is complete.
+The dashboard lets subscribers see their plan, data allowance, server list, and service announcements. Administrators can add and edit server entries. The course demo uses sample traffic and server data in PostgreSQL. React and Vite power the client, and Express and `pg` power the API.
 
----
+## Team Members and Roles
 
-## Your Project (fill this in)
-
-### Project Overview
-- **Name:**
-- **Team name:**
-- **Description and purpose:** What does the app do, who is it for, and what value does it give them?
-
-### Team Members & Roles
 | Name | Lehigh email | Role / responsibilities |
 | --- | --- | --- |
 | | | |
 | | | |
 | | | |
 
-### Application Features
-Explain how your app meets each requirement:
-- **User accounts & roles:** Which roles exist, and which action(s) only one role can do?
-- **Database:** Which database, and what tables / data does it store?
-- **Interactive UI:** What makes the interface interactive?
-- **New library or framework:** What did you use that wasn't covered in class, and what does it do in your app?
-- **Internal REST API:** Summarize your API (full details in the API Guide below).
-- **External REST API (optional):** Which one, and what for?
+## Application Features
 
-### Screenshots
-Add screenshots of the main pages of your app.
+- Account registration, sign-in, and sign-out through the Express API. An HttpOnly session cookie restores sign-in after a refresh.
+- Server-side role checks. Administrators can create and edit nodes, and subscribers can read the server directory.
+- PostgreSQL stores accounts, sessions, subscriptions, plans, daily traffic, servers, and announcements.
+- The dashboard displays quota usage and provides server search, region filters, and administrator forms. The usage API returns daily traffic for 7-day and 30-day views.
+- The usage chart, charting library, and screenshots are pending.
 
-### Installation & Setup
-Step-by-step instructions to install, configure and run your app.
+## Run the Demo Locally
 
-### API Keys & Database Setup
-List every environment variable and external configuration needed (names only, never the real values).
+You need Node.js, npm, and a PostgreSQL database or course schema with permission to create tables. Open a separate terminal for the server and client. The example runs the API on port 4000 and Vite on port 5173.
 
-### API Guide
-Document each endpoint of your internal API.
+### Server
 
-| Method | URL | Expects | Returns |
+In PowerShell, from the repository root:
+
+```powershell
+Set-Location server
+npm ci
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+Set the following in `server/.env` using your assigned database connection details. The server uses TLS for PostgreSQL.
+
+| Variable | Purpose |
+| --- | --- |
+| `POSTGRES_HOST` | Database hostname |
+| `POSTGRES_PORT` | Database port, usually `5432` |
+| `POSTGRES_DBNAME` | Database name |
+| `POSTGRES_USERNAME` | Database account with access to your project schema |
+| `POSTGRES_PASSWORD` | Database password |
+| `PORT` | Set to `4000` for this walkthrough |
+| `CLIENT_ORIGIN` | Allowed browser origin. Defaults to `http://localhost:5173` |
+
+The initialization script creates tables in the database account's current schema. Run it once for a fresh project schema. Then start the server:
+
+```powershell
+node db/setup.js
+npm run dev
+```
+
+Open `http://localhost:4000/up` for a quick server startup check. To use a different API port, set that port in both `PORT` and `VITE_API_URL`.
+
+### Client
+
+In another PowerShell terminal, from the repository root:
+
+```powershell
+Set-Location client
+npm ci
+$env:VITE_API_URL = 'http://localhost:4000'
+npm run dev
+```
+
+Open `http://localhost:5173`. Use `localhost` in both URLs so the browser sends the session cookie. To save the API URL across terminal sessions, put `VITE_API_URL=http://localhost:4000` in `client/.env`. If Vite chooses another port, set `CLIENT_ORIGIN` to the URL Vite prints and restart the API.
+
+### Set Up the Demo Accounts
+
+1. Use **Create account** to register two distinct demo accounts. This example uses `subscriber@example.invalid` and `admin@example.invalid`.
+2. From the `server/` folder in a third terminal, run:
+
+   ```powershell
+   node db/seed-demo.js subscriber@example.invalid admin@example.invalid
+   ```
+
+   The first email gets a demo subscription with 14 days of sample traffic. The second account becomes an administrator. The script also adds sample plans, nodes, and an announcement. Rerunning it preserves an existing current subscription and existing node edits.
+
+3. Sign in as the subscriber to check the quota, nodes, plans, and announcement. Filter nodes by region to show the interactive list.
+4. Sign in as the administrator. Open **Servers**, edit **Demo Tokyo**, and set its status to **Maintenance**. Reload the subscriber's dashboard to confirm the change persisted.
+
+Keep database credentials in the local `.env` file. The dashboard accounts have their own passwords.
+
+## API Guide
+
+Authentication uses the session cookie issued by `POST /api/auth/login`. Send JSON for requests with a body.
+
+| Method | Path | Access and request | Success response |
 | --- | --- | --- | --- |
-| GET | `/up` | nothing | `{ "status": "up" }` |
+| GET | `/` | Public | API welcome text |
+| GET | `/up` | Public | `{ "status": "up" }` |
+| POST | `/api/auth/register` | Public, name, email, password | `201` with the new user |
+| POST | `/api/auth/login` | Public, email and password | Current user and session cookie |
+| GET | `/api/auth/me` | Signed-in user | Current user and role |
+| POST | `/api/auth/logout` | Send `{}` | `204`, clears the current session |
+| GET | `/api/dashboard` | Signed-in user | User, current subscription, servers, published plans, and announcements |
+| GET | `/api/dashboard/usage?days=7` | Signed-in user, `days` is `7` or `30` | Daily upload and download totals in bytes, grouped by UTC date |
+| POST | `/api/admin/servers` | Administrator, name and region, optional status | `201` with the new server |
+| PATCH | `/api/admin/servers/:id` | Administrator, any of name, region, or status | Updated server |
 
-### AI Use
-Which generative AI tools did your team use, and what did you use them for? For the final project, this section replaces the prompt-by-prompt addendum described in the syllabus.
+Valid server statuses are `online`, `maintenance`, and `offline`. A signed-out request to a protected route gets `401`. An ordinary user trying to write through the admin route gets `403`.
+
+## AI Use
+
+Codex assisted with repository analysis, portions of the backend and frontend implementation, local validation, and this documentation.
 
 ---
 
@@ -110,43 +169,3 @@ Individual grades may be adjusted based on peer evaluations.
 | UI/UX Interactivity | 9 | Responsive, intuitive, and accessible interface with thoughtful interaction design |
 | Use of New Tool/Technology | 5 | Successfully integrates one tool/library/framework not taught in class |
 | Documentation | 5 | Clear README with setup instructions, tech stack, API guide, and screenshots |
-
----
-
-## Running the Starter
-
-You need [Node.js](https://nodejs.org/) installed. The server and client are separate apps: run each in its own terminal.
-
-### Server (`server/`)
-```bash
-cd server
-npm install
-cp .env.example .env   # then put your database credentials in .env
-npm run dev            # runs app.js with nodemon on http://localhost:3000
-```
-Nodemon restarts the server every time you save a file. Visit http://localhost:3000/up to check it's running.
-
-### Client (`client/`)
-```bash
-cd client
-npm install
-cp .env.example .env   # optional: only needed if your API isn't on http://localhost:3000
-npm run dev            # runs on http://localhost:5173 (or the URL shown in the console)
-```
-The starter page calls the server's `/up` endpoint and shows **up** in green when the client and server are talking.
-
-### Database
-A Postgres instance may be provided to you. Your username for the database is your 6 character alphanumeric Lehigh ID. Your password is your 6 character alphanumeric Lehigh ID followed by `_lehigh`. Put these in `server/.env`. If you need a database table set up, let your instructor know. You may also use a different database (e.g., Supabase, MongoDB) as long as you document its setup in your README.
-
-`server/db/postgres.js` exports a `query` helper:
-```js
-import { query } from './db/postgres.js'
-
-app.get('/items', async (req, res) => {
-  const result = await query('SELECT * FROM items WHERE owner = $1', [req.query.owner])
-  res.json(result.rows)
-})
-```
-Always pass user input as parameters (`$1`, `$2`, ...) rather than building SQL strings yourself.
-
-**Never commit credentials.** Store them only in `.env`, never in `.env.example` or anywhere else Git will push.
