@@ -11,11 +11,27 @@ const TABS = ["Overview", "Servers", "Plans", "Announcements"]
  *   plans:         [{ id, name, dataGb, durationDays, devices }]
  *   announcements: [{ id, title, body, date }]
  */
-export default function Dashboard({ user = null, servers = [], plans = [], announcements = [], onSignOut }) {
+export default function Dashboard({ user = null, servers = [], plans = [], announcements = [], onSignOut, onChoosePlan }) {
   const [tab, setTab] = useState("Overview")
   const [savedServers, setSavedServers] = useState([])
+  const [pendingPlan, setPendingPlan] = useState(null)
+  const [planError, setPlanError] = useState("")
+  const canManage = user?.role === "admin"
   const serversById = new Map([...servers, ...savedServers].map(server => [server.id, server]))
   const serverList = [...serversById.values()]
+
+  async function choosePlan(planId) {
+    if (pendingPlan !== null) return
+    setPendingPlan(planId)
+    setPlanError("")
+    try {
+      await onChoosePlan(planId)
+    } catch (error) {
+      setPlanError(error.message)
+    } finally {
+      setPendingPlan(null)
+    }
+  }
 
   function keepSavedServer(server) {
     setSavedServers(previous => [...previous.filter(item => item.id !== server.id), server])
@@ -25,7 +41,7 @@ export default function Dashboard({ user = null, servers = [], plans = [], annou
     <div className="dashboard">
       <header className="topbar">
         <strong>Dashboard</strong>
-        <Button variant="ghost" size="sm" onClick={onSignOut}>Sign out</Button>
+        <Button variant="ghost" size="sm" onClick={onSignOut} disabled={pendingPlan !== null}>Sign out</Button>
         {/*We need to end session here i think*/}
       </header>
 
@@ -34,6 +50,7 @@ export default function Dashboard({ user = null, servers = [], plans = [], annou
           <Button
             key={name}
             variant={tab === name ? "primary" : "ghost"}
+            disabled={pendingPlan !== null}
             onClick={() => setTab(name)}
           >
             {name}
@@ -44,9 +61,18 @@ export default function Dashboard({ user = null, servers = [], plans = [], annou
       <main className="panel">
         {tab === "Overview" && <Overview user={user} onSeePlans={() => setTab("Plans")} />}
         {tab === "Servers" && (
-          <Servers servers={serverList} canManage={user?.role === "admin"} onServerSaved={keepSavedServer} />
+          <Servers servers={serverList} plans={plans} canManage={canManage} onServerSaved={keepSavedServer} />
         )}
-        {tab === "Plans" && <Plans plans={plans} currentPlan={user?.plan} />}
+        {tab === "Plans" && (
+          <Plans
+            plans={plans.filter(plan => plan.isPublished)}
+            currentPlan={user?.plan}
+            planStatus={user?.planStatus}
+            pendingPlan={pendingPlan}
+            error={planError}
+            onChoose={choosePlan}
+          />
+        )}
         {tab === "Announcements" && <Announcements announcements={announcements} />}
       </main>
     </div>
@@ -69,7 +95,7 @@ function Overview({ user, onSeePlans }) {
       <>
         <h1>{greeting}</h1>
         <Empty title="You don't have a plan yet">
-          <p>Once a plan is assigned to your account, your data allowance and expiration date show up here.</p>
+          <p>Choose a plan to see your data allowance and expiration date here.</p>
           <Button variant="primary" onClick={onSeePlans}>See plans</Button>
         </Empty>
         <UsageChart />
@@ -86,13 +112,12 @@ function Overview({ user, onSeePlans }) {
       <div className="stats">
         <div className="stat">
           <span className="label">Plan</span>
-          <span className={`value ${user.plan === "premium" ? "premium-text" : ""}`}>
-            {user.plan === "premium" ? "Premium" : "Basic"}
-          </span>
+          <span className="value">{user.planName}</span>
         </div>
         <div className="stat">
           <span className="label">Expires</span>
           <span className="value">{user.expiresAt || "Not set"}</span>
+          {user.planStatus === "expired" && <span className="note">Expired</span>}
         </div>
         <div className="stat">
           <span className="label">Data used</span>
@@ -204,7 +229,7 @@ function UsageSeries({ days }) {
   )
 }
 
-function Servers({ servers, canManage, onServerSaved }) {
+function Servers({ servers, plans, canManage, onServerSaved }) {
   const [search, setSearch] = useState("")
   const [region, setRegion] = useState("")
   const [editing, setEditing] = useState(null)
@@ -237,6 +262,7 @@ function Servers({ servers, canManage, onServerSaved }) {
             <ServerEditor
               key={editing.id ?? "new"}
               server={editing}
+              plans={plans}
               onSaved={finishEditing}
               onCancel={() => setEditing(null)}
             />
@@ -266,7 +292,7 @@ function Servers({ servers, canManage, onServerSaved }) {
 
       {servers.length === 0 && (
         <Empty title="No servers to show yet">
-          <p>Servers appear here once they're added.</p>
+          <p>{canManage ? "Servers appear here once they're added." : "There are no servers available for your account."}</p>
         </Empty>
       )}
       {servers.length > 0 && shown.length === 0 && (
@@ -278,7 +304,12 @@ function Servers({ servers, canManage, onServerSaved }) {
             <li key={server.id}>
               <div>
                 <strong>{server.name}</strong>
-                <span className="note">{server.region}</span>
+                <span className="note">
+                  {server.region}
+                  {canManage && (server.planId == null
+                    ? " · All members"
+                    : " · " + (plans.find(plan => plan.id === server.planId)?.name ?? "Assigned plan"))}
+                </span>
               </div>
               <span className={"status " + server.status}>{server.status}</span>
               {canManage && (
@@ -299,7 +330,7 @@ function Servers({ servers, canManage, onServerSaved }) {
   )
 }
 
-function ServerEditor({ server, onSaved, onCancel }) {
+function ServerEditor({ server, plans, onSaved, onCancel }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
 
@@ -308,6 +339,7 @@ function ServerEditor({ server, onSaved, onCancel }) {
     if (saving) return
 
     const fields = Object.fromEntries(new FormData(event.currentTarget))
+    fields.planId = fields.planId === "" ? null : Number(fields.planId)
     setSaving(true)
     setError("")
     try {
@@ -342,6 +374,12 @@ function ServerEditor({ server, onSaved, onCancel }) {
         <option value="maintenance">Maintenance</option>
       </select>
 
+      <label htmlFor="server-plan">Plan access</label>
+      <select id="server-plan" name="planId" defaultValue={server.planId ?? ""} disabled={saving}>
+        <option value="">All members</option>
+        {plans.map(plan => <option key={plan.id} value={plan.id}>{plan.name}</option>)}
+      </select>
+
       <div className="filters">
         <Button type="submit" variant="primary" disabled={saving}>{saving ? "Saving…" : "Save server"}</Button>
         <Button variant="ghost" onClick={onCancel} disabled={saving}>Cancel</Button>
@@ -350,27 +388,43 @@ function ServerEditor({ server, onSaved, onCancel }) {
   )
 }
 
-//Choose doesnt do anythin yet probably for admin or make it senda  request 
-function Plans({ plans, currentPlan }) {
+function Plans({ plans, currentPlan, planStatus, pendingPlan, error, onChoose }) {
   return (
     <>
       <h1>Plans</h1>
+      {error && <p role="alert">{error}</p>}
       {plans.length === 0 ? (
         <Empty title="No plans available yet">
           <p>Plans appear here once they're added.</p>
         </Empty>
       ) : (
-        <div className="stats">
-          {plans.map((p) => (
-            <div key={p.id} className={`stat ${p.id === currentPlan ? "current" : ""}`}>
-              <span className={`value ${p.id === "premium" ? "premium-text" : ""}`}>{p.name}</span>
-              <span className="note">{p.dataGb} GB · {p.durationDays} days · {p.devices} devices</span>
-              {p.id === currentPlan
-                ? <span className="label">Your plan</span>
-                : <Button variant={p.id === "premium" ? "premium" : "secondary"} size="sm">Choose {p.name}</Button>}
-            </div>
-          ))}
-        </div>
+        <>
+          <p>Choosing a plan starts a new demo subscription. There is no charge.</p>
+          <div className="stats" aria-busy={pendingPlan !== null}>
+            {plans.map(plan => {
+              const isCurrent = plan.id === currentPlan && planStatus !== "expired"
+              const isPremium = plan.slug === "demo-premium" || plan.slug === "premium"
+              return (
+                <div key={plan.id} className={`stat ${isCurrent ? "current" : ""}`}>
+                  <span className={`value ${isPremium ? "premium-text" : ""}`}>{plan.name}</span>
+                  <span className="note">{plan.dataGb} GB · {plan.durationDays} days · {plan.devices} devices</span>
+                  {isCurrent ? (
+                    <span className="label">Your plan</span>
+                  ) : (
+                    <Button
+                      variant={isPremium ? "premium" : "secondary"}
+                      size="sm"
+                      disabled={pendingPlan !== null}
+                      onClick={() => onChoose(plan.id)}
+                    >
+                      {pendingPlan === plan.id ? "Saving…" : "Choose " + plan.name}
+                    </Button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </>
       )}
     </>
   )

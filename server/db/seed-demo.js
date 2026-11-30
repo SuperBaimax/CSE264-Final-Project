@@ -20,10 +20,10 @@ async function seedDemo(client, subscriberEmail, adminEmail) {
      ON CONFLICT (slug) DO NOTHING`
   )
   await client.query(
-    `INSERT INTO servers (name, region, status)
-     VALUES ('Demo Tokyo', 'JP', 'online'),
-            ('Demo Singapore', 'SG', 'online'),
-            ('Demo New York', 'US', 'maintenance')
+    `INSERT INTO servers (name, region, status, plan_id)
+     VALUES ('Demo Tokyo', 'JP', 'online', NULL),
+            ('Demo Singapore', 'SG', 'online', NULL),
+            ('Demo New York', 'US', 'maintenance', (SELECT id FROM plans WHERE slug = 'demo-premium'))
      ON CONFLICT (region, name) DO NOTHING`
   )
 

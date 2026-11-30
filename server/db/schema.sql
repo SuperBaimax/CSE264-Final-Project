@@ -52,6 +52,7 @@ CREATE TABLE servers (
     region TEXT NOT NULL CHECK (btrim(region) <> ''),
     status TEXT NOT NULL DEFAULT 'offline'
            CHECK (status IN ('online', 'maintenance', 'offline')),
+    plan_id INTEGER REFERENCES plans (id), -- NULL means available to all members.
     UNIQUE (region, name)
 );
 

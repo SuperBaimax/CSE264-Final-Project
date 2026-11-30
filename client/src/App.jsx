@@ -10,17 +10,17 @@ function toGB(bytes) {
 }
 
 function dashboardProps({ user, subscription, plans, servers, announcements }) {
-  // Match the existing dashboard's plan keys and display units.
-  const currentPlan = plans.find(plan => plan.id === subscription?.planId)
   return {
     user: {
       ...user,
-      plan: subscription ? currentPlan?.slug ?? String(subscription.planId) : null,
+      plan: subscription?.planId ?? null,
+      planName: subscription?.planName,
+      planStatus: subscription?.status,
       expiresAt: subscription?.expiresAt.slice(0, 10),
       dataUsedGb: subscription ? toGB(subscription.usedBytes) : null,
       dataLimitGb: subscription ? toGB(subscription.quotaBytes) : null
     },
-    plans: plans.map(plan => ({ ...plan, id: plan.slug, dataGb: toGB(plan.quotaBytes) })),
+    plans: plans.map(plan => ({ ...plan, dataGb: toGB(plan.quotaBytes) })),
     servers,
     announcements: announcements.map(announcement => ({
       ...announcement,
@@ -54,6 +54,12 @@ function App() {
   function loadDashboard() {
     setSession({ status: 'loading' })
     setLoadAttempt(attempt => attempt + 1)
+  }
+
+  async function choosePlan(planId) {
+    await apiRequest('/api/dashboard/subscription', { method: 'PUT', body: { planId } })
+    const data = await apiRequest('/api/dashboard')
+    setSession({ status: 'ready', data })
   }
 
   async function signOut() {
@@ -93,7 +99,7 @@ function App() {
     <>
       {isSigningOut && <p className="panel" role="status">Signing out…</p>}
       {signOutError && <p className="panel" role="alert">{signOutError}</p>}
-      <Dashboard {...dashboardProps(session.data)} onSignOut={signOut} />
+      <Dashboard {...dashboardProps(session.data)} onSignOut={signOut} onChoosePlan={choosePlan} />
     </>
   )
 }

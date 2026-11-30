@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { query } from '../db/postgres.js'
+import { pool, query } from '../db/postgres.js'
 import { requireAuth } from './auth.js'
 
 const router = Router()
@@ -7,9 +7,11 @@ router.use(requireAuth)
 
 router.get('/', async (req, res, next) => {
   try {
-    const [subscriptions, servers, plans, announcements] = await Promise.all([
+    const admin = req.user.role === 'admin'
+    const [account, plans, announcements] = await Promise.all([
       query(
-        `SELECT s.id,
+        `WITH current_subscription AS (
+          SELECT s.id,
                 s.plan_id AS "planId",
                 p.name AS "planName",
                 s.starts_at AS "startsAt",
@@ -25,16 +27,29 @@ router.get('/', async (req, res, next) => {
                           WHERE u.subscription_id = s.id), 0)::text AS "usedBytes"
          FROM subscriptions s
          JOIN plans p ON p.id = s.plan_id
-         WHERE s.user_id = $1 AND s.is_current`,
-        [req.user.id]
+         WHERE s.user_id = $1 AND s.is_current
+        ), available_servers AS (
+          SELECT id, name, region, status, plan_id AS "planId"
+          FROM servers
+          WHERE $2::boolean OR plan_id IS NULL OR plan_id = (
+            SELECT "planId" FROM current_subscription WHERE status = 'active'
+          )
+        )
+        SELECT current_subscription.*, directory.servers
+        FROM (
+          SELECT COALESCE(json_agg(s ORDER BY region, name, id), '[]') AS servers
+          FROM available_servers s
+        ) AS directory
+        LEFT JOIN current_subscription ON true`,
+        [req.user.id, admin]
       ),
-      query('SELECT id, name, region, status FROM servers ORDER BY region, name, id'),
       query(
         `SELECT id, slug, name, quota_bytes::text AS "quotaBytes",
-                duration_days AS "durationDays", device_limit AS "devices"
+                duration_days AS "durationDays", device_limit AS "devices", is_published AS "isPublished"
          FROM plans
-         WHERE is_published
-         ORDER BY quota_bytes, id`
+         WHERE is_published OR $1::boolean
+         ORDER BY quota_bytes, id`,
+        [admin]
       ),
       query(
         `SELECT id, title, body, published_at AS "date"
@@ -44,15 +59,65 @@ router.get('/', async (req, res, next) => {
       )
     ])
 
+    const { servers, ...subscription } = account.rows[0]
     res.json({
       user: req.user,
-      subscription: subscriptions.rows[0] ?? null,
-      servers: servers.rows,
+      subscription: subscription.id ? subscription : null,
+      servers,
       plans: plans.rows,
       announcements: announcements.rows
     })
   } catch (error) {
     next(error)
+  }
+})
+
+router.put('/subscription', async (req, res, next) => {
+  if (!req.is('application/json')) {
+    return res.status(415).json({ error: 'Send an application/json request.' })
+  }
+  const { planId } = req.body ?? {}
+  if (!Number.isInteger(planId) || planId < 1 || planId > 2147483647) {
+    return res.status(400).json({ error: 'Choose a valid plan.' })
+  }
+
+  let client
+  try {
+    client = await pool.connect()
+    await client.query('BEGIN')
+    // Serialize changes to the same account, including its demo seed.
+    const user = await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [req.user.id])
+    if (user.rowCount === 0) {
+      await client.query('ROLLBACK')
+      return res.status(401).json({ error: 'Sign in required.' })
+    }
+    const { rows: [plan] } = await client.query(
+      'SELECT quota_bytes, duration_days FROM plans WHERE id = $1 AND is_published FOR SHARE',
+      [planId]
+    )
+    if (!plan) {
+      await client.query('ROLLBACK')
+      return res.status(404).json({ error: 'This plan is unavailable.' })
+    }
+
+    await client.query(
+      `UPDATE subscriptions SET is_current = false
+       WHERE user_id = $1 AND is_current AND (plan_id <> $2 OR expires_at <= now())`,
+      [req.user.id, planId]
+    )
+    await client.query(
+      `INSERT INTO subscriptions (user_id, plan_id, quota_bytes, starts_at, expires_at)
+       SELECT $1, $2, $3, now(), now() + make_interval(days => $4::int)
+       WHERE NOT EXISTS (SELECT 1 FROM subscriptions WHERE user_id = $1 AND is_current)`,
+      [req.user.id, planId, plan.quota_bytes, plan.duration_days]
+    )
+    await client.query('COMMIT')
+    res.status(204).end()
+  } catch (error) {
+    if (client) await client.query('ROLLBACK').catch(() => {})
+    next(error)
+  } finally {
+    client?.release()
   }
 })
 

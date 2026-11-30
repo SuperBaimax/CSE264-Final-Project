@@ -18,7 +18,7 @@ The dashboard lets subscribers see their plan, data allowance, server list, and 
 - Server-side role checks. Administrators can create and edit nodes, and subscribers can read the server directory.
 - PostgreSQL stores accounts, sessions, subscriptions, plans, daily traffic, servers, and announcements.
 - The dashboard displays quota usage and provides server search, region filters, and administrator forms. The usage API returns daily traffic for 7-day and 30-day views.
-- The usage chart, charting library, and screenshots are pending.
+- Recharts renders daily upload and download traffic. Members can choose either published demo plan and see the servers available to that plan. Administrators assign servers to all members or one plan.
 
 ## Run the Demo Locally
 
@@ -46,12 +46,14 @@ Set the following in `server/.env` using your assigned database connection detai
 | `PORT` | Set to `4000` for this walkthrough |
 | `CLIENT_ORIGIN` | Allowed browser origin. Defaults to `http://localhost:5173` |
 
-The initialization script creates tables in the database account's current schema. Run it once for a fresh project schema. Then start the server:
+For a fresh database schema, run the setup script once, then start the server:
 
 ```powershell
 node db/setup.js
 npm run dev
 ```
+
+For a database initialized before plan access was added, run `node db/migrate-plan-access.js` from `server/` instead of re-running setup. The migration keeps existing accounts and subscriptions.
 
 Open `http://localhost:4000/up` for a quick server startup check. To use a different API port, set that port in both `PORT` and `VITE_API_URL`.
 
@@ -79,8 +81,8 @@ Open `http://localhost:5173`. Use `localhost` in both URLs so the browser sends 
 
    The first email gets a demo subscription with 14 days of sample traffic. The second account becomes an administrator. The script also adds sample plans, nodes, and an announcement. Rerunning it preserves an existing current subscription and existing node edits.
 
-3. Sign in as the subscriber to check the quota, nodes, plans, and announcement. Filter nodes by region to show the interactive list.
-4. Sign in as the administrator. Open **Servers**, edit **Demo Tokyo**, and set its status to **Maintenance**. Reload the subscriber's dashboard to confirm the change persisted.
+3. Sign in as the subscriber. Demo Basic has the shared nodes. Choose Demo Premium on **Plans** and switch to **Servers** to see the extra Demo New York node. Switch back to Demo Basic to hide it again. Choosing a different plan starts a new demo subscription. The daily chart keeps showing the account’s usage history.
+4. Sign in as the administrator. Open **Servers**, edit a node, and change **Plan access** to one of the plans or **All members**. Reload the subscriber dashboard to confirm that its available nodes reflect the change.
 
 Keep database credentials in the local `.env` file. The dashboard accounts have their own passwords.
 
@@ -96,16 +98,29 @@ Authentication uses the session cookie issued by `POST /api/auth/login`. Send JS
 | POST | `/api/auth/login` | Public, email and password | Current user and session cookie |
 | GET | `/api/auth/me` | Signed-in user | Current user and role |
 | POST | `/api/auth/logout` | Send `{}` | `204`, clears the current session |
-| GET | `/api/dashboard` | Signed-in user | User, current subscription, servers, published plans, and announcements |
+| GET | `/api/dashboard` | Signed-in user | User, current subscription, available servers, plans, and announcements. Administrators receive all servers and plans. |
+| PUT | `/api/dashboard/subscription` | Signed-in user, JSON `planId` for a published plan | `204`, selects the plan for the current account |
 | GET | `/api/dashboard/usage?days=7` | Signed-in user, `days` is `7` or `30` | Daily upload and download totals in bytes, grouped by UTC date |
-| POST | `/api/admin/servers` | Administrator, name and region, optional status | `201` with the new server |
-| PATCH | `/api/admin/servers/:id` | Administrator, any of name, region, or status | Updated server |
+| POST | `/api/admin/servers` | Administrator, name and region, optional status and `planId` | `201` with the new server |
+| PATCH | `/api/admin/servers/:id` | Administrator, any of name, region, status, or `planId` | Updated server |
 
-Valid server statuses are `online`, `maintenance`, and `offline`. A signed-out request to a protected route gets `401`. An ordinary user trying to write through the admin route gets `403`.
+A server `planId` of `null` makes it available to all signed-in users. A numeric `planId` restricts it to members with an active subscription to that plan. Administrators see the full server list. Valid server statuses are `online`, `maintenance`, and `offline`. A signed-out request to a protected route gets `401`. An ordinary user trying to write through the admin route gets `403`.
 
 ## AI Use
 
-Codex assisted with repository analysis, portions of the backend and frontend implementation, local validation, and this documentation.
+Codex assisted with repository analysis (Translation, work split, timeline designe), portions of the backend(mostly analysis other current dashboard code and how to use the api to communicate between proxy server and dashboard server) and frontend implementation(how to use Rechart), local validation(deploy and test a local database on my own computer and teach me how to control it), and this documentation.
+
+Although this is not AI but I still think I need to include this, it is an opensource dashboard used by other commercial VPN websites. I get some of the inspiration and code ideas from it:
+
+```
+https://github.com/Nice-Derrick/DK_Theme
+```
+
+And this is the proxy protocol I used for my proxy server:
+
+```
+https://github.com/enfein/mieru
+```
 
 ---
 

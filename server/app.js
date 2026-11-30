@@ -6,7 +6,7 @@ import dashboardRouter from './routes/dashboard.js'
 import adminRouter from './routes/admin.js'
 
 const app = express()
-app.set('port', process.env.PORT || 3000)
+app.set('port', process.env.PORT || 3001)
 
 // Allow the Vite client to send the session cookie on API requests.
 app.use(cors({
