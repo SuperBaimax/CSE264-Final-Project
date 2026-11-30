@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import Button from "./components/Button.jsx"
 import { apiRequest } from "./api.js"
@@ -14,24 +14,9 @@ const TABS = ["Overview", "Servers", "Plans", "Announcements"]
 export default function Dashboard({ user = null, servers = [], plans = [], announcements = [], onSignOut, onChoosePlan }) {
   const [tab, setTab] = useState("Overview")
   const [savedServers, setSavedServers] = useState([])
-  const [pendingPlan, setPendingPlan] = useState(null)
-  const [planError, setPlanError] = useState("")
   const canManage = user?.role === "admin"
   const serversById = new Map([...servers, ...savedServers].map(server => [server.id, server]))
   const serverList = [...serversById.values()]
-
-  async function choosePlan(planId) {
-    if (pendingPlan !== null) return
-    setPendingPlan(planId)
-    setPlanError("")
-    try {
-      await onChoosePlan(planId)
-    } catch (error) {
-      setPlanError(error.message)
-    } finally {
-      setPendingPlan(null)
-    }
-  }
 
   function keepSavedServer(server) {
     setSavedServers(previous => [...previous.filter(item => item.id !== server.id), server])
@@ -41,7 +26,7 @@ export default function Dashboard({ user = null, servers = [], plans = [], annou
     <div className="dashboard">
       <header className="topbar">
         <strong>Dashboard</strong>
-        <Button variant="ghost" size="sm" onClick={onSignOut} disabled={pendingPlan !== null}>Sign out</Button>
+        <Button variant="ghost" size="sm" onClick={onSignOut}>Sign out</Button>
         {/*We need to end session here i think*/}
       </header>
 
@@ -50,7 +35,6 @@ export default function Dashboard({ user = null, servers = [], plans = [], annou
           <Button
             key={name}
             variant={tab === name ? "primary" : "ghost"}
-            disabled={pendingPlan !== null}
             onClick={() => setTab(name)}
           >
             {name}
@@ -68,9 +52,7 @@ export default function Dashboard({ user = null, servers = [], plans = [], annou
             plans={plans.filter(plan => plan.isPublished)}
             currentPlan={user?.plan}
             planStatus={user?.planStatus}
-            pendingPlan={pendingPlan}
-            error={planError}
-            onChoose={choosePlan}
+            onConfirm={onChoosePlan}
           />
         )}
         {tab === "Announcements" && <Announcements announcements={announcements} />}
@@ -388,45 +370,122 @@ function ServerEditor({ server, plans, onSaved, onCancel }) {
   )
 }
 
-function Plans({ plans, currentPlan, planStatus, pendingPlan, error, onChoose }) {
+function Plans({ plans, currentPlan, planStatus, onConfirm }) {
+  const [checkoutPlan, setCheckoutPlan] = useState(null)
+  const [notice, setNotice] = useState("")
+  const headingRef = useRef(null)
+
+  function openCheckout(plan) {
+    setNotice("")
+    setCheckoutPlan(plan)
+  }
+
+  function closeCheckout(confirmed) {
+    if (confirmed) {
+      setNotice(checkoutPlan.name + " activated.")
+      headingRef.current?.focus()
+    }
+    setCheckoutPlan(null)
+  }
+
   return (
     <>
-      <h1>Plans</h1>
-      {error && <p role="alert">{error}</p>}
+      <h1 ref={headingRef} tabIndex={-1}>Plans</h1>
+      {notice && <p role="status">{notice}</p>}
       {plans.length === 0 ? (
         <Empty title="No plans available yet">
           <p>Plans appear here once they're added.</p>
         </Empty>
       ) : (
-        <>
-          <p>Choosing a plan starts a new demo subscription. There is no charge.</p>
-          <div className="stats" aria-busy={pendingPlan !== null}>
-            {plans.map(plan => {
-              const isCurrent = plan.id === currentPlan && planStatus !== "expired"
-              const isPremium = plan.slug === "demo-premium" || plan.slug === "premium"
-              return (
-                <div key={plan.id} className={`stat ${isCurrent ? "current" : ""}`}>
-                  <span className={`value ${isPremium ? "premium-text" : ""}`}>{plan.name}</span>
-                  <span className="note">{plan.dataGb} GB · {plan.durationDays} days · {plan.devices} devices</span>
-                  {isCurrent ? (
-                    <span className="label">Your plan</span>
-                  ) : (
-                    <Button
-                      variant={isPremium ? "premium" : "secondary"}
-                      size="sm"
-                      disabled={pendingPlan !== null}
-                      onClick={() => onChoose(plan.id)}
-                    >
-                      {pendingPlan === plan.id ? "Saving…" : "Choose " + plan.name}
-                    </Button>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        </>
+        <div className="stats">
+          {plans.map(plan => {
+            const isCurrent = plan.id === currentPlan && planStatus !== "expired"
+            const isPremium = plan.slug === "demo-premium" || plan.slug === "premium"
+            return (
+              <div key={plan.id} className={`stat ${isCurrent ? "current" : ""}`}>
+                <span className={`value ${isPremium ? "premium-text" : ""}`}>{plan.name}</span>
+                <span className="note">{plan.dataGb} GB · {plan.durationDays} days · {plan.devices} devices</span>
+                {isCurrent ? (
+                  <span className="label">Your plan</span>
+                ) : (
+                  <Button
+                    variant={isPremium ? "premium" : "secondary"}
+                    size="sm"
+                    onClick={() => openCheckout(plan)}
+                  >
+                    Choose {plan.name}
+                  </Button>
+                )}
+              </div>
+            )
+          })}
+        </div>
       )}
+      {checkoutPlan && <PlanCheckout plan={checkoutPlan} onConfirm={onConfirm} onClose={closeCheckout} />}
     </>
+  )
+}
+
+function PlanCheckout({ plan, onConfirm, onClose }) {
+  const dialogRef = useRef(null)
+  const [isConfirming, setIsConfirming] = useState(false)
+  const [error, setError] = useState("")
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog.open) dialog.showModal()
+  }, [])
+
+  function close(confirmed) {
+    dialogRef.current.close()
+    onClose(confirmed)
+  }
+
+  async function confirm(event) {
+    event.preventDefault()
+    if (isConfirming) return
+    setIsConfirming(true)
+    setError("")
+    try {
+      await onConfirm(plan.id)
+      close(true)
+    } catch (requestError) {
+      setError(requestError.message)
+      setIsConfirming(false)
+    }
+  }
+
+  function cancel(event) {
+    event.preventDefault()
+    if (!isConfirming) close(false)
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="card"
+      style={{ maxWidth: "calc(100% - 2rem)", color: "var(--text)", boxShadow: "0 18px 60px #0009" }}
+      aria-labelledby="plan-checkout-title"
+      aria-describedby="plan-checkout-description"
+      onCancel={cancel}
+    >
+      <h2 id="plan-checkout-title" style={{ marginTop: 0 }}>Demo checkout</h2>
+      <div className="stat">
+        <strong>{plan.name}</strong>
+        <span className="note">{plan.dataGb} GB · {plan.durationDays} days · {plan.devices} devices</span>
+        <span>Demo total <strong>$0.00</strong></span>
+      </div>
+      <p id="plan-checkout-description" className="note">Confirm to start a new subscription term. No payment is collected.</p>
+      <form onSubmit={confirm} aria-busy={isConfirming}>
+        {error && <p role="alert">{error}</p>}
+        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: ".5rem" }}>
+          <Button variant="ghost" onClick={() => close(false)} disabled={isConfirming}>Cancel</Button>
+          <Button type="submit" variant="primary" disabled={isConfirming}>
+            {isConfirming ? "Confirming…" : "Confirm"}
+          </Button>
+        </div>
+      </form>
+    </dialog>
   )
 }
 
