@@ -15,8 +15,37 @@ export default function Overview({ user, onSeePlans }) {
           <Button variant="primary" onClick={onSeePlans}>See plans</Button>
         </Empty>
       )}
+      <SubscriptionLink />
       <UsageChart />
     </>
+  )
+}
+
+function SubscriptionLink() {
+  const [feedback, setFeedback] = useState("")
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText("https://example.invalid/subscription/demo")
+      setFeedback("Copied")
+    } catch {
+      setFeedback("Copy failed. Please try again")
+    }
+  }
+
+  useEffect(() => {
+    if (!feedback) return
+    const timeout = setTimeout(() => setFeedback(""), 2500)
+    return () => clearTimeout(timeout)
+  }, [feedback])
+
+  return (
+    <div className="filters" style={{ marginTop: "1rem", alignItems: "center"}}>
+      <Button onClick={copyLink} style={{ backgroundColor: "#fff", color: "#000000" }}>
+        Copy subscription link
+      </Button>
+      <span role="status">{feedback}</span>
+    </div>
   )
 }
 
