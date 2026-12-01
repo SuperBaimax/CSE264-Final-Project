@@ -7,11 +7,11 @@ const TABS = ["Overview", "Servers", "Plans", "Announcements"]
 
 /**
  *   user:          { name, role, plan, expiresAt, dataUsedGb, dataLimitGb }   plan can be null
- *   servers:       [{ id, name, region, status }]
+ *   servers:       [{ id, name, region, status, planId, ipAddress }]
  *   plans:         [{ id, name, dataGb, durationDays, devices }]
  *   announcements: [{ id, title, body, date }]
  */
-export default function Dashboard({ user = null, servers = [], plans = [], announcements = [], onSignOut, onChoosePlan }) {
+export default function Dashboard({ user = null, servers = [], plans = [], announcements = [], onSignOut, onChoosePlan, onCreatePlan }) {
   const [tab, setTab] = useState("Overview")
   const [savedServers, setSavedServers] = useState([])
   const canManage = user?.role === "admin"
@@ -53,6 +53,7 @@ export default function Dashboard({ user = null, servers = [], plans = [], annou
             currentPlan={user?.plan}
             planStatus={user?.planStatus}
             onConfirm={onChoosePlan}
+            onPublish={canManage ? onCreatePlan : null}
           />
         )}
         {tab === "Announcements" && <Announcements announcements={announcements} />}
@@ -292,6 +293,7 @@ function Servers({ servers, plans, canManage, onServerSaved }) {
                     ? " · All members"
                     : " · " + (plans.find(plan => plan.id === server.planId)?.name ?? "Assigned plan"))}
                 </span>
+                {canManage && server.ipAddress && <span className="note"> · {server.ipAddress}</span>}
               </div>
               <span className={"status " + server.status}>{server.status}</span>
               {canManage && (
@@ -322,6 +324,7 @@ function ServerEditor({ server, plans, onSaved, onCancel }) {
 
     const fields = Object.fromEntries(new FormData(event.currentTarget))
     fields.planId = fields.planId === "" ? null : Number(fields.planId)
+    fields.ipAddress = fields.ipAddress.trim() || null
     setSaving(true)
     setError("")
     try {
@@ -349,6 +352,17 @@ function ServerEditor({ server, plans, onSaved, onCancel }) {
       <label htmlFor="server-region">Region</label>
       <input id="server-region" name="region" defaultValue={server.region} maxLength={40} required disabled={saving} />
 
+      <label htmlFor="server-ip">IP address</label>
+      <input
+        id="server-ip"
+        name="ipAddress"
+        defaultValue={server.ipAddress ?? ""}
+        placeholder="192.0.2.10"
+        autoComplete="off"
+        spellCheck={false}
+        disabled={saving}
+      />
+
       <label htmlFor="server-status">Status</label>
       <select id="server-status" name="status" defaultValue={server.status ?? "offline"} disabled={saving}>
         <option value="offline">Offline</option>
@@ -370,10 +384,21 @@ function ServerEditor({ server, plans, onSaved, onCancel }) {
   )
 }
 
-function Plans({ plans, currentPlan, planStatus, onConfirm }) {
+function Plans({ plans, currentPlan, planStatus, onConfirm, onPublish }) {
   const [checkoutPlan, setCheckoutPlan] = useState(null)
+  const [adding, setAdding] = useState(false)
   const [notice, setNotice] = useState("")
   const headingRef = useRef(null)
+
+  function startAddingPlan() {
+    setNotice("")
+    setAdding(true)
+  }
+
+  function finishAddingPlan(plan) {
+    setNotice(plan.name + " published.")
+    setAdding(false)
+  }
 
   function openCheckout(plan) {
     setNotice("")
@@ -391,6 +416,15 @@ function Plans({ plans, currentPlan, planStatus, onConfirm }) {
   return (
     <>
       <h1 ref={headingRef} tabIndex={-1}>Plans</h1>
+      {onPublish && (
+        adding ? (
+          <PlanEditor onPublish={onPublish} onSaved={finishAddingPlan} onCancel={() => setAdding(false)} />
+        ) : (
+          <div className="filters">
+            <Button variant="primary" onClick={startAddingPlan}>Add plan</Button>
+          </div>
+        )
+      )}
       {notice && <p role="status">{notice}</p>}
       {plans.length === 0 ? (
         <Empty title="No plans available yet">
@@ -411,6 +445,7 @@ function Plans({ plans, currentPlan, planStatus, onConfirm }) {
                   <Button
                     variant={isPremium ? "premium" : "secondary"}
                     size="sm"
+                    disabled={adding}
                     onClick={() => openCheckout(plan)}
                   >
                     Choose {plan.name}
@@ -423,6 +458,51 @@ function Plans({ plans, currentPlan, planStatus, onConfirm }) {
       )}
       {checkoutPlan && <PlanCheckout plan={checkoutPlan} onConfirm={onConfirm} onClose={closeCheckout} />}
     </>
+  )
+}
+
+function PlanEditor({ onPublish, onSaved, onCancel }) {
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState("")
+
+  async function publish(event) {
+    event.preventDefault()
+    if (saving) return
+    const fields = new FormData(event.currentTarget)
+    setSaving(true)
+    setError("")
+    try {
+      const plan = await onPublish({
+        name: fields.get("name"),
+        quotaGb: Number(fields.get("quotaGb")),
+        durationDays: Number(fields.get("durationDays")),
+        devices: Number(fields.get("devices"))
+      })
+      onSaved(plan)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <form className="stat" onSubmit={publish} aria-busy={saving} style={{ marginBottom: "1rem" }}>
+      <strong>Add plan</strong>
+      {error && <p role="alert">{error}</p>}
+      <label htmlFor="plan-name">Plan name</label>
+      <input id="plan-name" name="name" maxLength={120} required disabled={saving} />
+      <label htmlFor="plan-quota">Data allowance (GB)</label>
+      <input id="plan-quota" name="quotaGb" type="number" min={1} max={9_223_372_036} required disabled={saving} />
+      <label htmlFor="plan-duration">Duration (days)</label>
+      <input id="plan-duration" name="durationDays" type="number" min={1} max={365_000} required disabled={saving} />
+      <label htmlFor="plan-devices">Device limit</label>
+      <input id="plan-devices" name="devices" type="number" min={1} max={2_147_483_647} required disabled={saving} />
+      <div className="filters">
+        <Button type="submit" variant="primary" disabled={saving}>{saving ? "Publishing…" : "Publish plan"}</Button>
+        <Button variant="ghost" onClick={onCancel} disabled={saving}>Cancel</Button>
+      </div>
+    </form>
   )
 }
 

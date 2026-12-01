@@ -53,6 +53,8 @@ CREATE TABLE servers (
     status TEXT NOT NULL DEFAULT 'offline'
            CHECK (status IN ('online', 'maintenance', 'offline')),
     plan_id INTEGER REFERENCES plans (id), -- NULL means available to all members.
+    ip_address INET CONSTRAINT servers_ip_address_host
+               CHECK (masklen(ip_address) = CASE family(ip_address) WHEN 4 THEN 32 ELSE 128 END),
     UNIQUE (region, name)
 );
 

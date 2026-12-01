@@ -29,7 +29,8 @@ router.get('/', async (req, res, next) => {
          JOIN plans p ON p.id = s.plan_id
          WHERE s.user_id = $1 AND s.is_current
         ), available_servers AS (
-          SELECT id, name, region, status, plan_id AS "planId"
+          SELECT id, name, region, status, plan_id AS "planId",
+                 CASE WHEN $2::boolean THEN host(ip_address) END AS "ipAddress"
           FROM servers
           WHERE $2::boolean OR plan_id IS NULL OR plan_id = (
             SELECT "planId" FROM current_subscription WHERE status = 'active'

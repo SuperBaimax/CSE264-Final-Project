@@ -62,6 +62,16 @@ function App() {
     setSession({ status: 'ready', data })
   }
 
+  async function createPlan(fields) {
+    const { plan } = await apiRequest('/api/admin/plans', { method: 'POST', body: fields })
+    setSession(current => {
+      if (current.status !== 'ready' || current.data.user.id !== session.data.user.id) return current
+      const plans = [...current.data.plans, plan].sort((a, b) => a.quotaBytes - b.quotaBytes || a.id - b.id)
+      return { ...current, data: { ...current.data, plans } }
+    })
+    return plan
+  }
+
   async function signOut() {
     if (isSigningOut) return
 
@@ -99,7 +109,12 @@ function App() {
     <>
       {isSigningOut && <p className="panel" role="status">Signing out…</p>}
       {signOutError && <p className="panel" role="alert">{signOutError}</p>}
-      <Dashboard {...dashboardProps(session.data)} onSignOut={signOut} onChoosePlan={choosePlan} />
+      <Dashboard
+        {...dashboardProps(session.data)}
+        onSignOut={signOut}
+        onChoosePlan={choosePlan}
+        onCreatePlan={createPlan}
+      />
     </>
   )
 }

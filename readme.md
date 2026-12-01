@@ -15,10 +15,10 @@ The dashboard lets subscribers see their plan, data allowance, server list, and 
 ## Application Features
 
 - Account registration, sign-in, and sign-out through the Express API. An HttpOnly session cookie restores sign-in after a refresh.
-- Server-side role checks. Administrators can create and edit nodes, and subscribers can read the server directory.
+- Server-side role checks. Administrators can publish plans and create or edit nodes with optional IP addresses. Subscribers can choose published plans and read the server directory.
 - PostgreSQL stores accounts, sessions, subscriptions, plans, daily traffic, servers, and announcements.
 - The dashboard displays quota usage and provides server search, region filters, and administrator forms. The usage API returns daily traffic for 7-day and 30-day views.
-- Recharts renders daily upload and download traffic. Members can choose either published demo plan and see the servers available to that plan. Administrators assign servers to all members or one plan.
+- Recharts renders daily upload and download traffic. Members can choose a published demo plan and see the servers available to that plan. Administrators assign servers to all members or one plan.
 
 ## Run the Demo Locally
 
@@ -53,7 +53,7 @@ node db/setup.js
 npm run dev
 ```
 
-For a database initialized before plan access was added, run `node db/migrate-plan-access.js` from `server/` instead of re-running setup. The migration keeps existing accounts and subscriptions.
+For a database initialized before plan access was added, run `node db/migrate-plan-access.js` from `server/` instead of re-running setup. For a database initialized before server IP addresses were added, also run `node db/migrate-server-ip.js` from `server/`. These migrations keep existing accounts, subscriptions, and nodes.
 
 Open `http://localhost:4000/up` for a quick server startup check. To use a different API port, set that port in both `PORT` and `VITE_API_URL`.
 
@@ -101,10 +101,11 @@ Authentication uses the session cookie issued by `POST /api/auth/login`. Send JS
 | GET | `/api/dashboard` | Signed-in user | User, current subscription, available servers, plans, and announcements. Administrators receive all servers and plans. |
 | PUT | `/api/dashboard/subscription` | Signed-in user, JSON `planId` for a published plan | `204`, selects the plan for the current account |
 | GET | `/api/dashboard/usage?days=7` | Signed-in user, `days` is `7` or `30` | Daily upload and download totals in bytes, grouped by UTC date |
-| POST | `/api/admin/servers` | Administrator, name and region, optional status and `planId` | `201` with the new server |
-| PATCH | `/api/admin/servers/:id` | Administrator, any of name, region, status, or `planId` | Updated server |
+| POST | `/api/admin/plans` | Administrator, `name` and positive whole numbers `quotaGb`, `durationDays`, and `devices` | `201` with the published plan |
+| POST | `/api/admin/servers` | Administrator, name and region, optional status, `planId`, and `ipAddress` | `201` with the new server |
+| PATCH | `/api/admin/servers/:id` | Administrator, any of name, region, status, `planId`, or `ipAddress` | Updated server |
 
-A server `planId` of `null` makes it available to all signed-in users. A numeric `planId` restricts it to members with an active subscription to that plan. Administrators see the full server list. Valid server statuses are `online`, `maintenance`, and `offline`. A signed-out request to a protected route gets `401`. An ordinary user trying to write through the admin route gets `403`.
+A server `planId` of `null` makes it available to all signed-in users. A numeric `planId` restricts it to members with an active subscription to that plan. Administrators see the full server list and its IP addresses. An `ipAddress` is a plain IPv4 or IPv6 address. Send `null` to clear it. Valid server statuses are `online`, `maintenance`, and `offline`. A signed-out request to a protected route gets `401`. An ordinary user trying to write through the admin route gets `403`.
 
 ## AI Use
 
