@@ -62,13 +62,29 @@ function App() {
     setSession({ status: 'ready', data })
   }
 
-  async function createPlan(fields) {
-    const { plan } = await apiRequest('/api/admin/plans', { method: 'POST', body: fields })
+  // Server edits and published plans update the same snapshot used by every
+  // tab. Ignore responses that arrive after the account has changed.
+  function updateDashboard(change) {
     setSession(current => {
       if (current.status !== 'ready' || current.data.user.id !== session.data.user.id) return current
-      const plans = [...current.data.plans, plan].sort((a, b) => a.quotaBytes - b.quotaBytes || a.id - b.id)
-      return { ...current, data: { ...current.data, plans } }
+      return { ...current, data: change(current.data) }
     })
+  }
+
+  function keepSavedServer(server) {
+    updateDashboard(data => {
+      const servers = new Map(data.servers.map(item => [item.id, item]))
+      servers.set(server.id, server)
+      return { ...data, servers: [...servers.values()] }
+    })
+  }
+
+  async function createPlan(fields) {
+    const { plan } = await apiRequest('/api/admin/plans', { method: 'POST', body: fields })
+    updateDashboard(data => ({
+      ...data,
+      plans: [...data.plans, plan].sort((a, b) => a.quotaBytes - b.quotaBytes || a.id - b.id)
+    }))
     return plan
   }
 
@@ -114,6 +130,7 @@ function App() {
         onSignOut={signOut}
         onChoosePlan={choosePlan}
         onCreatePlan={createPlan}
+        onServerSaved={keepSavedServer}
       />
     </>
   )

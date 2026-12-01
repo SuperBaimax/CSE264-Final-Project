@@ -1,4 +1,4 @@
--- Initial migration. Run once in the project's PostgreSQL database or schema.
+-- Complete schema for a fresh installation. Run with node db/setup.js.
 -- The transaction keeps the schema from being partially initialized.
 BEGIN;
 
@@ -12,6 +12,7 @@ CREATE TABLE users (
     UNIQUE (email)
 );
 
+-- Session cookies contain random tokens. Store only their hashes and expiry.
 CREATE TABLE sessions (
     token_hash BYTEA PRIMARY KEY CHECK (octet_length(token_hash) = 32),
     user_id    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
@@ -19,6 +20,7 @@ CREATE TABLE sessions (
     expires_at TIMESTAMPTZ NOT NULL CHECK (expires_at > created_at)
 );
 
+-- Plans describe the catalog. Each subscription below is one account’s term.
 CREATE TABLE plans (
     id            SERIAL PRIMARY KEY,
     slug          TEXT NOT NULL UNIQUE CHECK (btrim(slug) <> ''),
@@ -46,13 +48,15 @@ CREATE TABLE subscriptions (
 CREATE UNIQUE INDEX subscriptions_one_current_per_user
     ON subscriptions (user_id) WHERE is_current;
 
+-- A null plan_id makes a node shared. A specific plan requires an active
+-- subscription; administrators can see all nodes and their optional host IPs.
 CREATE TABLE servers (
     id     SERIAL PRIMARY KEY,
     name   TEXT NOT NULL CHECK (btrim(name) <> ''),
     region TEXT NOT NULL CHECK (btrim(region) <> ''),
     status TEXT NOT NULL DEFAULT 'offline'
            CHECK (status IN ('online', 'maintenance', 'offline')),
-    plan_id INTEGER REFERENCES plans (id), -- NULL means available to all members.
+    plan_id INTEGER REFERENCES plans (id),
     ip_address INET CONSTRAINT servers_ip_address_host
                CHECK (masklen(ip_address) = CASE family(ip_address) WHEN 4 THEN 32 ELSE 128 END),
     UNIQUE (region, name)

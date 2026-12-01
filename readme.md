@@ -53,8 +53,6 @@ node db/setup.js
 npm run dev
 ```
 
-For a database initialized before plan access was added, run `node db/migrate-plan-access.js` from `server/` instead of re-running setup. For a database initialized before server IP addresses were added, also run `node db/migrate-server-ip.js` from `server/`. These migrations keep existing accounts, subscriptions, and nodes.
-
 Open `http://localhost:4000/up` for a quick server startup check. To use a different API port, set that port in both `PORT` and `VITE_API_URL`.
 
 ### Client
@@ -69,6 +67,12 @@ npm run dev
 ```
 
 Open `http://localhost:5173`. Use `localhost` in both URLs so the browser sends the session cookie. To save the API URL across terminal sessions, put `VITE_API_URL=http://localhost:4000` in `client/.env`. If Vite chooses another port, set `CLIENT_ORIGIN` to the URL Vite prints and restart the API.
+
+### Build on a new application server
+
+Point the API's PostgreSQL settings at the new database and run `node db/setup.js` once from `server/`. The entire database definition is in `server/db/schema.sql`. Start the API with `npm start` from the same directory.
+
+In `client/`, install dependencies with `npm ci`. Set `VITE_API_URL` to the browser-accessible API origin **before** running `npm run build`, then serve `client/dist/`. Set the API’s `CLIENT_ORIGIN` to the frontend origin. For production, serve the frontend and API over HTTPS on the same site so browsers can send the session cookie.
 
 ### Set Up the Demo Accounts
 

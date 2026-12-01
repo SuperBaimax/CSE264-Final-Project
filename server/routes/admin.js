@@ -1,90 +1,69 @@
 import { isIP } from 'node:net'
 import { Router } from 'express'
 import { query } from '../db/postgres.js'
+import asyncHandler from './async-handler.js'
 import { requireAuth } from './auth.js'
 
 const router = Router()
-const serverFields = new Set(['name', 'region', 'status', 'planId', 'ipAddress'])
 const maxInt = 2_147_483_647
-const maxQuotaGb = 9_223_372_036
-// Keep expiries in the four-digit year format used by the dashboard.
-const maxDurationDays = 365_000
-const statuses = new Set(['online', 'maintenance', 'offline'])
+const statuses = ['online', 'maintenance', 'offline']
+
+// PATCH accepts only these API fields. The SQL column names always come from
+// this map, and the values are passed to PostgreSQL as separate parameters.
+const serverColumns = { name: 'name', region: 'region', status: 'status', planId: 'plan_id', ipAddress: 'ip_address' }
+const serverResult = 'id, name, region, status, plan_id AS "planId", host(ip_address) AS "ipAddress"'
 
 router.use(requireAuth, (req, res, next) => {
-  if (req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Administrator access required.' })
-  }
-  if ((req.method === 'POST' || req.method === 'PATCH') && !req.is('application/json')) {
+  if (req.user.role !== 'admin') return res.status(403).json({ error: 'Administrator access required.' })
+  if (['POST', 'PATCH'].includes(req.method) && !req.is('application/json')) {
     return res.status(415).json({ error: 'Send an application/json request.' })
   }
   next()
 })
 
+function positiveInteger(value, max) {
+  return Number.isInteger(value) && value > 0 && value <= max
+}
+
+function validText(value, max) {
+  return typeof value === 'string' && value.length > 0 && value.length <= max && !value.includes('\0')
+}
+
 function readServerFields(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null
-
   const keys = Object.keys(body)
-  if (!keys.length || keys.some(key => !serverFields.has(key))) return null
+  if (!keys.length || !keys.every(key => Object.hasOwn(serverColumns, key))) return null
 
-  const fields = {}
+  const fields = { ...body }
   for (const key of keys) {
-    const value = body[key]
-    if (key === 'planId') {
-      if (value !== null && (!Number.isInteger(value) || value < 1 || value > maxInt)) return null
-      fields.planId = value
-      continue
-    }
-    if (key === 'ipAddress') {
-      if (value === null) {
-        fields.ipAddress = null
-        continue
-      }
-      if (typeof value !== 'string' || value.includes('%') || !isIP(value.trim())) return null
-      fields.ipAddress = value.trim()
-      continue
-    }
-    if (typeof value !== 'string' || !value.trim() || value.includes('\0')) return null
-    fields[key] = value.trim()
+    if (typeof fields[key] === 'string') fields[key] = fields[key].trim()
   }
-  if (fields.name?.length > 120 || fields.region?.length > 40) return null
-  if (fields.status && !statuses.has(fields.status)) return null
-
+  const { name, region, status, planId, ipAddress } = fields
+  if ('name' in fields && !validText(name, 120)) return null
+  if ('region' in fields && !validText(region, 40)) return null
+  if ('status' in fields && !statuses.includes(status)) return null
+  if (planId != null && !positiveInteger(planId, maxInt)) return null
+  if (ipAddress != null && (typeof ipAddress !== 'string' || ipAddress.includes('%') || !isIP(ipAddress))) return null
   return fields
 }
 
-function handleWriteError(error, res, next) {
-  if (error.code === '23505' && error.constraint === 'servers_region_name_key') {
-    return res.status(409).json({ error: 'A server with this name already exists in this region.' })
-  }
-  if (error.code === '23503' && error.constraint === 'servers_plan_id_fkey') {
-    return res.status(400).json({ error: 'Choose an existing plan or make the server shared.' })
-  }
-  return next(error)
-}
-
-router.post('/servers', async (req, res, next) => {
+router.post('/servers', asyncHandler(async (req, res) => {
   const fields = readServerFields(req.body)
   if (!fields?.name || !fields.region) {
     return res.status(400).json({ error: 'Enter a server name and region. Check the status, plan access, and optional IPv4 or IPv6 address.' })
   }
+  const { name, region, status = 'offline', planId = null, ipAddress = null } = fields
+  const { rows: [server] } = await query(
+    `INSERT INTO servers (name, region, status, plan_id, ip_address)
+     VALUES ($1, $2, $3, $4, $5) RETURNING ${serverResult}`,
+    [name, region, status, planId, ipAddress]
+  )
+  res.status(201).json({ server })
+}))
 
-  try {
-    const { rows: [server] } = await query(
-      `INSERT INTO servers (name, region, status, plan_id, ip_address)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, name, region, status, plan_id AS "planId", host(ip_address) AS "ipAddress"`,
-      [fields.name, fields.region, fields.status ?? 'offline', fields.planId ?? null, fields.ipAddress ?? null]
-    )
-    res.status(201).json({ server })
-  } catch (error) {
-    handleWriteError(error, res, next)
-  }
-})
-
-router.patch('/servers/:id', async (req, res, next) => {
+router.patch('/servers/:id', asyncHandler(async (req, res) => {
   const id = Number(req.params.id)
-  if (!/^[1-9][0-9]*$/.test(req.params.id) || id > maxInt) {
+  if (!/^[1-9][0-9]*$/.test(req.params.id) || !positiveInteger(id, maxInt)) {
     return res.status(400).json({ error: 'Enter a valid server ID.' })
   }
   const fields = readServerFields(req.body)
@@ -92,57 +71,48 @@ router.patch('/servers/:id', async (req, res, next) => {
     return res.status(400).json({ error: 'Provide a valid name, region, status, plan assignment, or IPv4 or IPv6 address to update.' })
   }
 
-  try {
-    const { rows: [server] } = await query(
-      `UPDATE servers
-       SET name = COALESCE($1, name),
-           region = COALESCE($2, region),
-           status = COALESCE($3, status),
-           plan_id = CASE WHEN $4 THEN $5 ELSE plan_id END,
-           ip_address = CASE WHEN $6 THEN $7 ELSE ip_address END
-       WHERE id = $8
-       RETURNING id, name, region, status, plan_id AS "planId", host(ip_address) AS "ipAddress"`,
-      [fields.name ?? null, fields.region ?? null, fields.status ?? null,
-        fields.planId !== undefined, fields.planId ?? null,
-        fields.ipAddress !== undefined, fields.ipAddress ?? null, id]
-    )
-    if (!server) return res.status(404).json({ error: 'Server not found.' })
-    res.json({ server })
-  } catch (error) {
-    handleWriteError(error, res, next)
-  }
-})
+  // $1 identifies the server. Each remaining parameter updates one supplied
+  // field. For example, { status: 'online' } produces SET status = $2 with
+  // [id, 'online']. Sending null clears plan access or IP, and omitted fields stay put.
+  const keys = Object.keys(fields)
+  const changes = keys.map((key, index) => `${serverColumns[key]} = $${index + 2}`)
+  const { rows: [server] } = await query(
+    `UPDATE servers SET ${changes.join(', ')} WHERE id = $1 RETURNING ${serverResult}`,
+    [id, ...keys.map(key => fields[key])]
+  )
+  if (!server) return res.status(404).json({ error: 'Server not found.' })
+  res.json({ server })
+}))
 
-router.post('/plans', async (req, res, next) => {
+router.post('/plans', asyncHandler(async (req, res) => {
   const { name, quotaGb, durationDays, devices } = req.body ?? {}
-  if (typeof name !== 'string' || !name.trim() || name.trim().length > 120 || name.includes('\0')) {
-    return res.status(400).json({ error: 'Enter a plan name of up to 120 characters.' })
-  }
-  const planName = name.trim()
+  const planName = typeof name === 'string' ? name.trim() : ''
+  if (!validText(planName, 120)) return res.status(400).json({ error: 'Enter a plan name of up to 120 characters.' })
   const slug = planName.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '')
-  if (!slug) {
-    return res.status(400).json({ error: 'The plan name must contain a letter or number.' })
-  }
-  if (!Number.isInteger(quotaGb) || quotaGb < 1 || quotaGb > maxQuotaGb ||
-      !Number.isInteger(durationDays) || durationDays < 1 || durationDays > maxDurationDays ||
-      !Number.isInteger(devices) || devices < 1 || devices > maxInt) {
+  if (!slug) return res.status(400).json({ error: 'The plan name must contain a letter or number.' })
+
+  // The allowance is stored in a signed BIGINT in bytes. Dates use four-digit years in the UI.
+  if (!positiveInteger(quotaGb, 9_223_372_036) || !positiveInteger(durationDays, 365_000) || !positiveInteger(devices, maxInt)) {
     return res.status(400).json({ error: 'Enter valid positive whole numbers for data allowance, duration, and devices.' })
   }
+  const { rows: [plan] } = await query(
+    `INSERT INTO plans (slug, name, quota_bytes, duration_days, device_limit, is_published)
+     VALUES ($1, $2, $3::bigint * 1000000000, $4, $5, true)
+     RETURNING id, slug, name, quota_bytes::text AS "quotaBytes",
+               duration_days AS "durationDays", device_limit AS devices, is_published AS "isPublished"`,
+    [slug, planName, quotaGb, durationDays, devices]
+  )
+  res.status(201).json({ plan })
+}))
 
-  try {
-    const { rows: [plan] } = await query(
-      `INSERT INTO plans (slug, name, quota_bytes, duration_days, device_limit, is_published)
-       VALUES ($1, $2, $3::bigint * 1000000000, $4, $5, true)
-       RETURNING id, slug, name, quota_bytes::text AS "quotaBytes",
-                 duration_days AS "durationDays", device_limit AS "devices", is_published AS "isPublished"`,
-      [slug, planName, quotaGb, durationDays, devices]
-    )
-    res.status(201).json({ plan })
-  } catch (error) {
-    if (error.code === '23505' && error.constraint === 'plans_slug_key') {
-      return res.status(409).json({ error: 'A plan with this name already exists.' })
-    }
-    next(error)
+// Let the database resolve concurrent edits. Its constraint name identifies the
+// conflict even when two valid forms are submitted at the same time.
+router.use((error, req, res, next) => {
+  switch (error.constraint) {
+    case 'plans_slug_key': return res.status(409).json({ error: 'A plan with this name already exists.' })
+    case 'servers_region_name_key': return res.status(409).json({ error: 'A server with this name already exists in this region.' })
+    case 'servers_plan_id_fkey': return res.status(400).json({ error: 'Choose an existing plan or make the server shared.' })
+    default: next(error)
   }
 })
 
