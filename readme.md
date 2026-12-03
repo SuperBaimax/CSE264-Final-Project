@@ -109,7 +109,7 @@ A server `planId` of `null` makes it available to all signed-in users. A numeric
 
 ## AI Use
 
-Codex assisted with repository analysis (Translation, work split, timeline designe), portions of the backend(mostly analysis other current dashboard code and how to use the api to communicate between proxy server and dashboard server) and frontend implementation(how to use Rechart), local validation(deploy and test a local database on my own computer and teach me how to control it), and this documentation.
+Codex assisted with repository analysis (Translation, work split, timeline designe), portions of the backend(mostly analysis other current dashboard code and how to use the api to communicate between proxy server and dashboard server) and frontend implementation(how to use Rechart), local validation(deploy and test a local database on my own computer and teach me how to control it), and this documentation. AI was also used to generate CSS/Styling for parts of the dashboard.
 
 Although this is not AI but I still think I need to include this, it is an opensource dashboard used by other commercial VPN websites. I get some of the inspiration and code ideas from it:
 
