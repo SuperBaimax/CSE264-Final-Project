@@ -8,8 +8,8 @@ The dashboard lets subscribers see their plan, data allowance, server list, and 
 
 | Name | Lehigh email | Role / responsibilities |
 | --- | --- | --- |
-| | | |
-| | | |
+| Yusong Bai | yub229@lehigh.edu| project design, backend, database |
+| Steven Zhang| stz229@lehigh.edu | Frontend, test|
 | | | |
 
 ## Application Features
@@ -29,9 +29,8 @@ You need Node.js, npm, and a PostgreSQL database or course schema with permissio
 In PowerShell, from the repository root:
 
 ```powershell
-Set-Location server
-npm ci
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+cd  \server
+npm run dev
 ```
 
 Set the following in `server/.env` using your assigned database connection details. The server uses TLS for PostgreSQL.
@@ -60,8 +59,8 @@ Open `http://localhost:4000/up` for a quick server startup check. To use a diffe
 In another PowerShell terminal, from the repository root:
 
 ```powershell
-Set-Location client
-npm ci
+cd  \client
+npm run dev
 $env:VITE_API_URL = 'http://localhost:4000'
 npm run dev
 ```
@@ -76,7 +75,7 @@ In `client/`, install dependencies with `npm ci`. Set `VITE_API_URL` to the brow
 
 ### Set Up the Demo Accounts
 
-1. Use **Create account** to register two distinct demo accounts. This example uses `subscriber@example.invalid` and `admin@example.invalid`.
+1. Use **Create account** to register two distinct demo accounts. This example uses `testClient@123.com` and `testAdmin@123.com`.
 2. From the `server/` folder in a third terminal, run:
 
    ```powershell
@@ -113,7 +112,7 @@ A server `planId` of `null` makes it available to all signed-in users. A numeric
 
 ## AI Use
 
-Codex assisted with repository analysis (Translation, work split, timeline designe), portions of the backend(mostly analysis other current dashboard code and how to use the api to communicate between proxy server and dashboard server) and frontend implementation(how to use Rechart), local validation(deploy and test a local database on my own computer and teach me how to control it), and this documentation.
+Codex assisted with repository analysis (Translation, work split, timeline designe), portions of the backend(mostly analysis other current dashboard code and how to use the api to communicate between proxy server and dashboard server) and frontend implementation(how to use Rechart), local validation(deploy and test a local database on my own computer and teach me how to control it), and this documentation. 
 
 Although this is not AI but I still think I need to include this, it is an opensource dashboard used by other commercial VPN websites. I get some of the inspiration and code ideas from it:
 
