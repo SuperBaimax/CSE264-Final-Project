@@ -1,4 +1,4 @@
-# Personal Hub and Network Service Dashboard
+# RELAY DASHBOARD
 
 CSE 264 Final Project · Fall 2026
 
@@ -8,9 +8,9 @@ The dashboard lets subscribers see their plan, data allowance, server list, and 
 
 | Name | Lehigh email | Role / responsibilities |
 | --- | --- | --- |
-| | | |
-| | | |
-| | | |
+| Yusong Bai | yub229@lehigh.edu| project design, backend, database |
+| Steven Zhang| stz229@lehigh.edu | Frontend, test|
+
 
 ## Application Features
 
@@ -29,9 +29,8 @@ You need Node.js, npm, and a PostgreSQL database or course schema with permissio
 In PowerShell, from the repository root:
 
 ```powershell
-Set-Location server
-npm ci
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+cd  \server
+npm run dev
 ```
 
 Set the following in `server/.env` using your assigned database connection details. The server uses TLS for PostgreSQL.
@@ -53,8 +52,6 @@ node db/setup.js
 npm run dev
 ```
 
-For a database initialized before plan access was added, run `node db/migrate-plan-access.js` from `server/` instead of re-running setup. For a database initialized before server IP addresses were added, also run `node db/migrate-server-ip.js` from `server/`. These migrations keep existing accounts, subscriptions, and nodes.
-
 Open `http://localhost:4000/up` for a quick server startup check. To use a different API port, set that port in both `PORT` and `VITE_API_URL`.
 
 ### Client
@@ -62,17 +59,23 @@ Open `http://localhost:4000/up` for a quick server startup check. To use a diffe
 In another PowerShell terminal, from the repository root:
 
 ```powershell
-Set-Location client
-npm ci
+cd  \client
+npm run dev
 $env:VITE_API_URL = 'http://localhost:4000'
 npm run dev
 ```
 
 Open `http://localhost:5173`. Use `localhost` in both URLs so the browser sends the session cookie. To save the API URL across terminal sessions, put `VITE_API_URL=http://localhost:4000` in `client/.env`. If Vite chooses another port, set `CLIENT_ORIGIN` to the URL Vite prints and restart the API.
 
+### Build on a new application server
+
+Point the API's PostgreSQL settings at the new database and run `node db/setup.js` once from `server/`. The entire database definition is in `server/db/schema.sql`. Start the API with `npm start` from the same directory.
+
+In `client/`, install dependencies with `npm ci`. Set `VITE_API_URL` to the browser-accessible API origin **before** running `npm run build`, then serve `client/dist/`. Set the API’s `CLIENT_ORIGIN` to the frontend origin. For production, serve the frontend and API over HTTPS on the same site so browsers can send the session cookie.
+
 ### Set Up the Demo Accounts
 
-1. Use **Create account** to register two distinct demo accounts. This example uses `subscriber@example.invalid` and `admin@example.invalid`.
+1. Use **Create account** to register two distinct demo accounts. This example uses `testClient@123.com` and `testAdmin@123.com`.
 2. From the `server/` folder in a third terminal, run:
 
    ```powershell
@@ -107,9 +110,22 @@ Authentication uses the session cookie issued by `POST /api/auth/login`. Send JS
 
 A server `planId` of `null` makes it available to all signed-in users. A numeric `planId` restricts it to members with an active subscription to that plan. Administrators see the full server list and its IP addresses. An `ipAddress` is a plain IPv4 or IPv6 address. Send `null` to clear it. Valid server statuses are `online`, `maintenance`, and `offline`. A signed-out request to a protected route gets `401`. An ordinary user trying to write through the admin route gets `403`.
 
+
+## Technical design
+
+The React dashboard calls an Express API to load account data and submit changes.
+
+Express uses a session cookie to identify the user and checks the user's role before allowing administrative actions. PostgreSQL stores and process the application data.
+
+For example, when a subscriber selects the 30-day traffic view, React requests
+`GET /api/dashboard/usage?days=30`. Express reads the subscriber's daily totals
+from PostgreSQL and returns them as JSON. Recharts plots the upload and download
+values in the browser. The course demo uses seeded traffic records.
+
+
 ## AI Use
 
-Codex assisted with repository analysis (Translation, work split, timeline designe), portions of the backend(mostly analysis other current dashboard code and how to use the api to communicate between proxy server and dashboard server) and frontend implementation(how to use Rechart), local validation(deploy and test a local database on my own computer and teach me how to control it), and this documentation. AI was also used to generate CSS/Styling for parts of the dashboard.
+Codex assisted with repository analysis (Translation, work split, timeline designe), portions of the backend(mostly analysis other current dashboard code and how to use the api to communicate between proxy server and dashboard server) and frontend implementation(how to use Rechart), local validation(deploy and test a local database on my own computer and teach me how to control it), and this documentation. 
 
 Although this is not AI but I still think I need to include this, it is an opensource dashboard used by other commercial VPN websites. I get some of the inspiration and code ideas from it:
 

@@ -1,6 +1,7 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { Router } from 'express'
+import asyncHandler from './async-handler.js'
 import { query } from '../db/postgres.js'
 
 const router = Router()
@@ -9,11 +10,6 @@ const scryptOptions = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 }
 const passwordPattern = /^scrypt-v1\$([a-f0-9]{32})\$([a-f0-9]{128})$/
 const sessionCookie = 'cse264_session'
 const sessionLifetimeSeconds = 7 * 24 * 60 * 60
-
-// Express 4 needs rejected promises forwarded to its error handler.
-function asyncHandler(handler) {
-  return (req, res, next) => handler(req, res, next).catch(next)
-}
 
 function readCredentials(body) {
   const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : ''
@@ -66,7 +62,9 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
   if (!tokenHash) return res.status(401).json({ error: 'Sign in required.' })
 
   const { rows: [user] } = await query(
-    'SELECT u.id, u.name, u.email, u.role FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > now()',
+    `SELECT u.id, u.name, u.email, u.role
+     FROM sessions s JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = $1 AND s.expires_at > now()`,
     [tokenHash]
   )
   if (!user) return res.status(401).json({ error: 'Sign in required.' })
@@ -95,7 +93,8 @@ router.post('/register', asyncHandler(async (req, res) => {
 
   const passwordHash = await hashPassword(credentials.password)
   const { rows: [user] } = await query(
-    'INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING RETURNING id, name, email, role',
+    `INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3)
+     ON CONFLICT (email) DO NOTHING RETURNING id, name, email, role`,
     [name, credentials.email, passwordHash]
   )
   if (!user) return res.status(409).json({ error: 'An account already uses this email.' })
@@ -114,6 +113,8 @@ router.post('/login', asyncHandler(async (req, res) => {
   const verified = await matchesPassword(credentials.password, account?.password_hash)
   if (!verified || !account) return res.status(401).json({ error: 'Email or password is incorrect.' })
 
+  // Only the browser receives the random token. A matching hash in the database
+  // lets later requests resolve the account and its current role.
   const token = randomBytes(32).toString('hex')
   await query(
     'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + $3::int * interval \'1 second\')',
