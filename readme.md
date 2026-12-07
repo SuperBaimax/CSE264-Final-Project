@@ -1,4 +1,4 @@
-# Personal Hub and Network Service Dashboard
+# RELAY DASHBOARD
 
 CSE 264 Final Project · Fall 2026
 
@@ -10,7 +10,7 @@ The dashboard lets subscribers see their plan, data allowance, server list, and 
 | --- | --- | --- |
 | Yusong Bai | yub229@lehigh.edu| project design, backend, database |
 | Steven Zhang| stz229@lehigh.edu | Frontend, test|
-| | | |
+
 
 ## Application Features
 
@@ -109,6 +109,19 @@ Authentication uses the session cookie issued by `POST /api/auth/login`. Send JS
 | PATCH | `/api/admin/servers/:id` | Administrator, any of name, region, status, `planId`, or `ipAddress` | Updated server |
 
 A server `planId` of `null` makes it available to all signed-in users. A numeric `planId` restricts it to members with an active subscription to that plan. Administrators see the full server list and its IP addresses. An `ipAddress` is a plain IPv4 or IPv6 address. Send `null` to clear it. Valid server statuses are `online`, `maintenance`, and `offline`. A signed-out request to a protected route gets `401`. An ordinary user trying to write through the admin route gets `403`.
+
+
+## Technical design
+
+The React dashboard calls an Express API to load account data and submit changes.
+
+Express uses a session cookie to identify the user and checks the user's role before allowing administrative actions. PostgreSQL stores and process the application data.
+
+For example, when a subscriber selects the 30-day traffic view, React requests
+`GET /api/dashboard/usage?days=30`. Express reads the subscriber's daily totals
+from PostgreSQL and returns them as JSON. Recharts plots the upload and download
+values in the browser. The course demo uses seeded traffic records.
+
 
 ## AI Use
 
